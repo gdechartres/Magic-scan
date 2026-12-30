@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Scanner Prix MTG</title>
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 16px; background: #121212; color: #fff; }
+    video { width: 100%; max-width: 480px; border-radius: 12px; background: #000; }
+    button { margin-top: 12px; padding: 12px 18px; font-size: 16px; border-radius: 8px; border: none; background: #2e7d32; color: #fff; }
+    #status, #result { margin-top: 14px; padding: 12px; background: #1e1e1e; border-radius: 8px; }
+  </style>
+</head>
+<body>
+  <h2>Scanner de prix Magic</h2>
+  <video id="video" autoplay playsinline muted></video>
+  <br />
+  <button id="scanBtn">Scanner la carte</button>
+  <div id="status">Initialisation de la caméra...</div>
+  <div id="result"></div>
+
+  <script>
+    const video = document.getElementById("video");
+    const scanBtn = document.getElementById("scanBtn");
+    const statusEl = document.getElementById("status");
+    const resultEl = document.getElementById("result");
+
+    async function startCamera() {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: "environment" },
+          audio: false
+        });
+        video.srcObject = stream;
+        statusEl.textContent = "Caméra prête. Visez le haut de la carte.";
+      } catch (err) {
+        statusEl.textContent = "Erreur caméra : " + err.message;
+      }
+    }
+
+    async function fetchPrice(cardName) {
+      const url = "https://api.scryfall.com/cards/named?fuzzy=" + encodeURIComponent(cardName.trim());
+      const res = await fetch(url);
+      if (!res.ok) return null;
+      return res.json();
+    }
+
+    scanBtn.addEventListener("click", async () => {
+      if (!video.videoWidth) return;
+      statusEl.textContent = "Lecture du titre en cours...";
+      resultEl.textContent = "";
+
+      const canvas = document.createElement("canvas");
+      const cropY = Math.floor(video.videoHeight * 0.08);
+      const cropH = Math.floor(video.videoHeight * 0.16);
+      canvas.width = video.videoWidth;
+      canvas.height = cropH;
+
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(video, 0, cropY, video.videoWidth, cropH, 0, 0, video.videoWidth, cropH);
+
+      try {
+        const { data } = await Tesseract.recognize(canvas, "eng");
+        const detected = data.text.replace(/\n+/g, " ").trim();
+        statusEl.textContent = "Texte détecté : " + (detected || "aucun");
+
+        if (!detected) return;
+        const card = await fetchPrice(detected);
+        if (!card) {
+          resultEl.textContent = "Carte introuvable sur Scryfall.";
+          return;
+        }
+
+        const p = card.prices || {};
+        resultEl.innerHTML = `
+          <strong>${card.name}</strong> (${card.set_name})<br />
+          EUR : ${p.eur ?? "N/A"} € (Foil : ${p.eur_foil ?? "N/A"} €)<br />
+          USD : $${p.usd ?? "N/A"} (Foil : $${p.usd_foil ?? "N/A"})
+        `;
+      } catch (err) {
+        statusEl.textContent = "Erreur OCR : " + err.message;
+      }
+    });
+
+    startCamera();
+  </script>
+</body>
+</html>
